@@ -14,28 +14,31 @@ where it surprised us.
 taken only from the protocol definitions. Unmarked items come from everyday
 use of the crate. Nothing here is a Rithmic guarantee.
 
-The observations have two client-source scopes:
+The observations have three client-source scopes:
 
 | Sessions | Client | Source protocol / template |
 | --- | --- | --- |
 | Earlier October 2026 | 3.2.0 and then-current `main` | 0.89.0.0 / 5.42 |
 | 2026-10-26 and 2026-10-28 | 3.3.0, fork `3ac0773` | 0.90.0.0 / 5.55 |
+| 2026-12-02 (Chicago) | [4.0.0][ticker-source] | 0.90.0.0 / 5.55 |
 
 The later round trip, read-only session and held-position recording used
 [this fork revision][later-source].
 
-These are client-source versions, not values proven by a captured login
-negotiation. The later fork's definitions do not describe the earlier recordings
-or change the protocol bundled on this repository's `main`.
+The versions in the table identify client source for each set of recordings.
+Login negotiation was outside the captures.
 
 - **Environment:** a Rithmic demo (paper trading) system.
 - **Instruments:** CME micro futures for execution; FESX/EUREX reference-data
   search only. The 2026-10-26 round trip traded MNQ; the later
-  2026-10-28 same-session round trips traded MNQ and MES.
-- **Evidence:** order and PnL plant messages, recorded in receipt order.
-  The later captures contain decoded SDK DTOs re-encoded after receipt, not
-  original WebSocket frames. Two local observation paths can record the same
-  push, so a captured row count is not a distinct-delivery count.
+  2026-10-28 same-session round trips traded MNQ and MES. The December ticker
+  recording watched MNQ and MES across the scheduled close and reopen.
+- **Evidence:** decoded order, PnL and ticker messages in receipt order.
+  The October order and PnL captures re-encoded SDK DTOs after receipt.
+  The December capture records the decoded status
+  fields and counts trade and quote messages in ten-second intervals. Two local
+  observation paths in the earlier captures can record the same push, so a
+  captured row count is not a distinct-delivery count.
 
 > [!NOTE]
 > These are a few short sessions on one environment. Timings are what we saw,
@@ -122,6 +125,33 @@ to trade. No FESX order was sent in this recording.
 **Seen.** Rithmic spells a dated CME contract with a one-digit year, for
 example `MNQZ6`.
 
+### Market mode across the CME session break
+
+**Seen** (demo, December 2, 2026 Chicago time, client 4.0.0). One ticker
+plant subscribed to `LAST_TRADE | BBO | MARKET_MODE` for `MNQZ6` and
+`MESZ6` on CME. Both subscriptions were acknowledged and each contract
+received these `MarketMode` pushes (template 157):
+
+| Chicago time (CST) | `market_mode` | `trade_date` |
+| --- | --- | --- |
+| At subscription, around 15:53 | `Open` | `20261202` |
+| 16:00:00 | `End of Day` | `20261202` |
+| 16:45:00 | `Pre-Open` | `20261203` |
+| 16:59:30 | `No Cancel` | `20261203` |
+| 17:00:00 | `Price Indication`, then `Open` | `20261203` |
+
+Every status row carried `halt_reason = "Group Schedule"`. The initial
+`Open` rows had a whole-second `ssboe` and omitted `usecs`. Later status
+rows included both fields. The trade date changed at `Pre-Open`, before
+continuous trading resumed.
+
+Both subscriptions delivered sustained trade and quote traffic after `Open`.
+There was one login and one subscribe per contract. Through 17:02:40 CST,
+the subscriber observed no connection failure, forced logout or receiver
+overrun. These rows describe scheduled instrument phases. Individual
+subscription failure signals and order admission during the phases remain
+unverified.
+
 ### Bars and ticks
 
 - Live bar subscriptions are on the history plant, not the ticker plant.
@@ -129,9 +159,11 @@ example `MNQZ6`.
   `YYYYMMDD` trade dates.
 - In a tick-bar replay, the first row's first timestamp is the request's
   start second, not a trade time.
-- Only a successful final frame means a replay is complete. The crate
-  resumes replays the server cuts short; see
-  [History Plant](README.md#history-plant).
+- The crate resumes replays the server cuts short. In 4.0.0 an ordered
+  time- or tick-bar replay can also return when a bar passes an explicit
+  `complete_past` cutoff. A replay can still stall if neither a final
+  frame nor a qualifying bar arrives. See [History Plant](README.md#history-plant)
+  and [the cutoff change](https://github.com/pbeets/rithmic-rs/pull/141).
 - **Read.** `LastTrade` has no trade id, and its exchange order ids are
   optional.
 - **Read.** Depth-by-order `sequence_number` fields are optional, so be
@@ -614,3 +646,4 @@ not a direct witness of buffered DTO contents or a live receipt guarantee.
   `LastTrade`.
 
 [later-source]: https://github.com/BurnOutTrader/rithmic-rs/commit/3ac077359a0ac8a2bf8ed77beedc35ee82cfc4d6
+[ticker-source]: https://github.com/pbeets/rithmic-rs/commit/8d6cf14258b3b555759efb8781d3804711178b49
